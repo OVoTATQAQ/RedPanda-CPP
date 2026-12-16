@@ -1870,6 +1870,14 @@ p, li { white-space: pre-wrap; }
 <context>
     <name>Editor</name>
     <message>
+        <source>Draft not saved: %1</source>
+        <translation>草稿未保存。%1</translation>
+    </message>
+    <message>
+        <source>Draft saved: %1</source>
+        <translation>草稿已保存到 %1</translation>
+    </message>
+    <message>
         <source>untitled</source>
         <translation type="vanished">无标题</translation>
     </message>
@@ -5027,6 +5035,30 @@ p, li { white-space: pre-wrap; }
 </context>
 <context>
     <name>MainWindow</name>
+    <message>
+        <source>Contest draft %1 / %2</source>
+        <translation>竞赛草稿 %1 / %2</translation>
+    </message>
+    <message>
+        <source>Compiled, but the last successful source could not be backed up.</source>
+        <translation>编译成功，但未能备份本次源码。</translation>
+    </message>
+    <message>
+        <source>Opened as a regular file. Automatic draft saving is off.</source>
+        <translation>已作为普通文件打开，不会自动保存草稿。</translation>
+    </message>
+    <message>
+        <source>Recovered contest drafts from the last interrupted session.</source>
+        <translation>已找回上次异常退出前保存的竞赛草稿。</translation>
+    </message>
+    <message>
+        <source>Cannot create the draft build folder.</source>
+        <translation>无法创建草稿的编译缓存目录。</translation>
+    </message>
+    <message>
+        <source>The draft changed or closed during compilation. Run again to use the latest code.</source>
+        <translation>编译期间草稿已更改或关闭，已取消本次运行。请重新运行最新代码。</translation>
+    </message>
     <message>
         <source>Plugins</source>
         <translation>插件</translation>

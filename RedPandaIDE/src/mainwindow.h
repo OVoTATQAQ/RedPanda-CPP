@@ -105,6 +105,7 @@ class MainWindow : public QMainWindow
     struct CompileSuccessionTask {
         CompileSuccessionTaskType type;
         QString execName;
+        QString workingDirectory;
         QStringList binDirs;
         bool isExecutable;
     };
@@ -147,7 +148,8 @@ public:
             const QString& exeName,
             const QString& filename,
             RunType runType,
-            const QStringList& binDirs);
+            const QStringList& binDirs,
+            const QString &workingDirectory = {});
     void runExecutable(RunType runType = RunType::Normal);
     void debug();
     void showSearchPanel(bool showReplace = false);
@@ -172,6 +174,7 @@ public:
     void updateShortcuts();
     bool saveLastOpens();
     void loadLastOpens();
+    bool reopenContestDraft(const QString &path);
     void updateTools();
 
     void openFiles(const QStringList& files);
@@ -969,6 +972,7 @@ private:
     bool mCheckSyntaxInBack;
     bool mShouldRemoveAllSettings;
     PCompileSuccessionTask mCompileSuccessionTask;
+    QString mDraftBuildOutput;
 
     QMap<QWidget*, PTabWidgetInfo> mTabInfosData;
     QMap<QWidget*, PTabWidgetInfo> mTabMessagesData;

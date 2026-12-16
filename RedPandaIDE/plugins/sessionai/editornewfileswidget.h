@@ -28,6 +28,8 @@ class EditorNewFilesWidget : public QWidget {
 public:
     EditorNewFilesWidget(CodeNaming::Preferences &preferences, const QString &settingsFile,
                          std::function<QString()> defaultSuffix, QWidget *parent = nullptr);
+signals:
+    void preferencesApplied();
 private:
     void apply();
     void updatePreview();
@@ -36,7 +38,7 @@ private:
     std::function<QString()> mDefaultSuffix;
     QLineEdit *mRoot;
     QComboBox *mFolderRule, *mFilenameRule;
-    QCheckBox *mDirectSave;
+    QCheckBox *mDirectSave, *mContest;
     QLabel *mPreview;
 };
 #endif

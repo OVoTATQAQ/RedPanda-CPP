@@ -29,7 +29,7 @@ CodeNaming::Preferences CodeNaming::Preferences::load(const QString &settingsFil
     QSettings settings(settingsFile, QSettings::IniFormat);
     settings.beginGroup("Editor");
     Preferences prefs;
-    prefs.root = QDir::fromNativeSeparators(settings.value("new_file_save_root").toString().trimmed());
+    prefs.root = expandSaveRoot(settings.value("new_file_save_root").toString());
     prefs.root = QDir::isAbsolutePath(prefs.root) ? QDir::cleanPath(prefs.root) : defaultSaveRoot();
     const int folder = settings.value("new_file_folder_rule", 0).toInt();
     if (folder >= int(FolderRule::PerSession) && folder <= int(FolderRule::Fixed))
@@ -38,6 +38,7 @@ CodeNaming::Preferences CodeNaming::Preferences::load(const QString &settingsFil
     if (name == int(FilenameRule::Timestamp))
         prefs.filenameRule = FilenameRule::Timestamp;
     prefs.directSave = settings.value("new_file_auto_save", true).toBool();
+    prefs.contestMode = settings.value("contest_drafts", false).toBool();
     return prefs;
 }
 
@@ -49,6 +50,14 @@ void CodeNaming::Preferences::save(const QString &settingsFile) const
     settings.setValue("new_file_folder_rule", int(folderRule));
     settings.setValue("new_file_name_rule", int(filenameRule));
     settings.setValue("new_file_auto_save", directSave);
+    settings.setValue("contest_drafts", contestMode);
+}
+
+QString CodeNaming::expandSaveRoot(const QString &path)
+{
+    const QString root = QDir::fromNativeSeparators(path.trimmed());
+    // A portable profile can follow the current user without embedding a username.
+    return root.startsWith("~/") ? QDir::home().filePath(root.mid(2)) : root;
 }
 
 QString CodeNaming::defaultSaveRoot()

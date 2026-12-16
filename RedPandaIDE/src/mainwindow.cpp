@@ -26,6 +26,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -541,7 +542,11 @@ MainWindow::MainWindow(QWidget *parent)
             Editor *editor = mEditorManager->getEditor();
             return editor && editor == source && !editor->inProject() && editor->saveAs(path);
         },
-        [this]() { return defaultNewFileSuffix(); }
+        [this]() { return defaultNewFileSuffix(); },
+        ui->menuFile,
+        [this](const QString &path) { return mEditorManager->getOpenedEditor(path) != nullptr; },
+        [this](const QString &path) { return reopenContestDraft(path); },
+        ui->actionExit
     };
     mFileWorkflowLoader = new FileWorkflowLoader(std::move(fileContext), this);
     connect(mFileWorkflowLoader, &FileWorkflowLoader::activeChanged, this, [this](FileWorkflow *workflow) {
@@ -1503,6 +1508,10 @@ void MainWindow::updateAppTitle(const Editor *e)
     QCoreApplication *app = QApplication::instance();
     if (e && !e->inProject()) {
         QString str = e->suggestedSaveName();
+        if (e->isContestDraft()) {
+            const QFileInfo info(str);
+            str = tr("Contest draft %1 / %2").arg(info.dir().dirName(), info.fileName());
+        }
         if (e->modified())
             str += " [*]";
         if (mDebugger->executing()) {
@@ -2394,6 +2403,13 @@ bool MainWindow::parsing()
 }
 
 
+static bool useDraftCache(const Editor *editor, const PCompilerSet &compilerSet)
+{
+    return editor->isContestDraft() && compilerSet && compilerSet->isOutputExecutable()
+            && (compilerSet->compilerType() == CompilerType::GCC
+                || compilerSet->compilerType() == CompilerType::Clang);
+}
+
 bool MainWindow::compile(bool rebuild, CppCompileType compileType)
 {
     mCompilerManager->stopPausing();
@@ -2437,6 +2453,7 @@ bool MainWindow::compile(bool rebuild, CppCompileType compileType)
         }
         stretchMessagesPanel(true);
         ui->tabMessages->setCurrentWidget(ui->tabToolsOutput);
+        mDraftBuildOutput.clear();
         mCompilerManager->compileProject(mProject,rebuild);
         updateCompileActions();
         updateAppTitle();
@@ -2445,8 +2462,22 @@ bool MainWindow::compile(bool rebuild, CppCompileType compileType)
         if (editor) {
             clearIssues();
             if (editor->modified() || editor->isNew()) {
-                if (!editor->save(false,false))
+                if (!editor->save(false,false)) {
+                    mCompileSuccessionTask.reset();
                     return false;
+                }
+            }
+            QString draftOutput;
+            if (editor->isContestDraft() && compileType == CppCompileType::Normal) {
+                const auto compilerSet = pSettings->compilerSets().defaultSet();
+                if (useDraftCache(editor, compilerSet)) {
+                    draftOutput = editor->executablePath(compilerSet->getOutputFilename(editor->filename()));
+                    if (draftOutput.isEmpty()) {
+                        mCompileSuccessionTask.reset();
+                        QMessageBox::warning(this, tr("Compile Failed"), tr("Cannot create the draft build folder."));
+                        return false;
+                    }
+                }
             }
             if (mCompileSuccessionTask) {
                 PCompilerSet compilerSet=pSettings->compilerSets().defaultSet();
@@ -2474,6 +2505,10 @@ bool MainWindow::compile(bool rebuild, CppCompileType compileType)
                     mCompileSuccessionTask->execName = changeFileExt(editor->filename(),DEFAULT_EXECUTABLE_SUFFIX);
                     mCompileSuccessionTask->isExecutable = true;
                 }
+                if (!draftOutput.isEmpty()) {
+                    mCompileSuccessionTask->execName = draftOutput;
+                    mCompileSuccessionTask->workingDirectory = QFileInfo(editor->filename()).absolutePath();
+                }
                 if (!mCompileSuccessionTask->isExecutable) {
                     QString targetFileName = QFileInfo(mCompileSuccessionTask->execName).absoluteFilePath();
                     Editor *targetEditor = mEditorManager->getOpenedEditor(targetFileName);
@@ -2484,7 +2519,9 @@ bool MainWindow::compile(bool rebuild, CppCompileType compileType)
             }
             stretchMessagesPanel(true);
             ui->tabMessages->setCurrentWidget(ui->tabToolsOutput);
-            mCompilerManager->compile(editor->filename(), editor->fileType(), editor->fileEncoding(),rebuild,compileType);
+            mDraftBuildOutput = draftOutput;
+            mCompilerManager->compile(editor->filename(), editor->fileType(), editor->fileEncoding(),
+                                      rebuild, compileType, draftOutput);
             updateCompileActions();
             updateAppTitle();
         }
@@ -2496,7 +2533,8 @@ void MainWindow::runExecutable(
         const QString &exeName,
         const QString &filename,
         RunType runType,
-        const QStringList& binDirs)
+        const QStringList& binDirs,
+        const QString &workingDirectory)
 {
     mCompilerManager->stopPausing();
     // Check if it exists
@@ -2518,6 +2556,7 @@ void MainWindow::runExecutable(
         }
     }
 
+    const QString runDir = workingDirectory.isEmpty() ? QFileInfo(exeName).absolutePath() : workingDirectory;
     QString params;
     if (pSettings->executor().useParams()) {
         params = pSettings->executor().params();
@@ -2526,11 +2565,11 @@ void MainWindow::runExecutable(
         if (pSettings->executor().minimizeOnRun()) {
             showMinimized();
         }
-        mCompilerManager->run(exeName,params,QFileInfo(exeName).absolutePath(),binDirs);
+        mCompilerManager->run(exeName,params,runDir,binDirs);
     } else if (runType == RunType::ProblemCases) {
         POJProblem problem = mOJProblemModel->problem();
         if (problem) {
-            mCompilerManager->runProblem(exeName,params,QFileInfo(exeName).absolutePath(),
+            mCompilerManager->runProblem(exeName,params,runDir,
                                          problem->cases(),
                                          problem);
             stretchMessagesPanel(true);
@@ -2541,7 +2580,7 @@ void MainWindow::runExecutable(
         if (index.isValid()) {
             POJProblemCase problemCase =mOJProblemModel->getCase(index.row());
             POJProblem problem = mOJProblemModel->problem();
-            mCompilerManager->runProblem(exeName,params,QFileInfo(exeName).absolutePath(),
+                mCompilerManager->runProblem(exeName,params,runDir,
                                          problemCase,
                                          problem);
             stretchMessagesPanel(true);
@@ -2602,8 +2641,14 @@ void MainWindow::runExecutable(RunType runType)
                 exeName = changeFileExt(editor->filename(), DEFAULT_EXECUTABLE_SUFFIX);
                 isExecutable = true;
             }
-            if (isExecutable)
-                runExecutable(exeName,editor->filename(),runType,binDirs);
+            if (isExecutable) {
+                QString workDir;
+                if (useDraftCache(editor, compilerSet)) {
+                    exeName = editor->executablePath(exeName);
+                    workDir = QFileInfo(editor->filename()).absolutePath();
+                }
+                runExecutable(exeName,editor->filename(),runType,binDirs,workDir);
+            }
             else if (runType==RunType::Normal) {
                 if (fileExists(exeName))
                     openFile(exeName);
@@ -2822,6 +2867,8 @@ void MainWindow::debug()
                     return;
                 }
 
+                if (useDraftCache(e, defaultCompilerSet))
+                    filePath = e->executablePath(filePath);
                 debugFile.setFile(filePath);
                 if (!debugFile.exists()) {
                     mCompileSuccessionTask=std::make_shared<CompileSuccessionTask>();
@@ -3531,13 +3578,15 @@ bool MainWindow::saveLastOpens()
     for (int i=0;i<mEditorManager->pageCount();i++) {
       Editor * editor = (*mEditorManager)[i];
       QJsonObject fileObj;
+      if (editor->isContestDraft() && editor->modified() && !editor->saveContestDraft(true))
+          return false;
       if (editor->isNew()) {
           if (!editor->modified())
               continue;
           QMessageBox::StandardButton reply;
           reply = QMessageBox::question(editor,QObject::tr("Save"),
-                                        QString(QObject::tr("Save changes to %1?")).arg(editor->filename()),
-                                        QMessageBox::Yes|QMessageBox::No|QMessageBox::Yes|QMessageBox::Cancel);
+                                        QString(QObject::tr("Save changes to %1?")).arg(editor->suggestedSaveName()),
+                                        QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel);
           if (reply == QMessageBox::No) {
               editor->setModified(false);
               continue;
@@ -3551,6 +3600,8 @@ bool MainWindow::saveLastOpens()
       }
 
       fileObj["filename"] = editor->filename();
+      if (editor->isContestDraft())
+          fileObj["contestDraft"] = true;
       fileObj["onLeft"] = (mEditorManager->findPageControlForEditor(editor) != mEditorManager->rightPageWidget());
       fileObj["focused"] = editor->hasFocus();
       fileObj["caretX"] = editor->caretCh();
@@ -3567,7 +3618,7 @@ bool MainWindow::saveLastOpens()
     QJsonDocument doc;
     doc.setObject(rootObj);
     QByteArray json = doc.toJson();
-    QFile file(filename);
+    QSaveFile file(filename);
 
     if (!file.open(QFile::WriteOnly | QFile::Truncate)) {
         QMessageBox::critical(this,
@@ -3577,7 +3628,7 @@ bool MainWindow::saveLastOpens()
                               QMessageBox::Ok);
         return true;
     }
-    if (file.write(doc.toJson())!=json.size()) {
+    if (file.write(json) != json.size() || !file.commit()) {
         QMessageBox::critical(this,
                               tr("Save last open info error"),
                               tr("Can't save last open info file '%1'")
@@ -3585,15 +3636,34 @@ bool MainWindow::saveLastOpens()
                               QMessageBox::Ok);
         return true;
     }
-    file.close();
+    return true;
+}
+
+bool MainWindow::reopenContestDraft(const QString &path)
+{
+    if (mEditorManager->getOpenedEditor(path))
+        return false;
+    Editor *editor = openFile(path);
+    if (!editor)
+        return false;
+    if (!editor->restoreContestDraft())
+        statusBar()->showMessage(tr("Opened as a regular file. Automatic draft saving is off."), 7000);
+    updateAppTitle();
     return true;
 }
 
 void MainWindow::loadLastOpens()
 {
+    const auto workflow = mFileWorkflowLoader->active();
+    const QStringList interrupted = workflow ? workflow->interruptedDrafts() : QStringList{};
     mOpeningFiles=true;
-    auto action=finally([this]{
+    auto action=finally([this, &interrupted]{
         mOpeningFiles=false;
+        // This runs even if there is no previous clean session yet.
+        for (const QString &path : interrupted)
+            reopenContestDraft(path);
+        if (!interrupted.isEmpty())
+            statusBar()->showMessage(tr("Recovered contest drafts from the last interrupted session."), 9000);
     });
     QString filename = includeTrailingPathDelimiter(pSettings->dirs().config()) + DEV_LASTOPENS_FILE;
     if (!fileExists(filename))
@@ -3662,7 +3732,11 @@ void MainWindow::loadLastOpens()
         }
         if (inProject && encoding==ENCODING_PROJECT)
             encoding=mProject->options().encoding;
-        Editor * editor = mEditorManager->newEditor(editorFilename, encoding, fileType, contextFile, inProject,false,page);
+        const bool restoreDraft = fileObj["contestDraft"].toBool() && !inProject;
+        Editor *peer = restoreDraft ? mEditorManager->getOpenedEditor(editorFilename) : nullptr;
+        // A saved split is two views of one document, with one save point.
+        Editor *editor = peer ? mEditorManager->splitEditor(peer)
+                              : mEditorManager->newEditor(editorFilename, encoding, fileType, contextFile, inProject, false, page);
         if (inProject && editor) {
             mProject->loadUnitLayout(editor);
         }
@@ -3675,14 +3749,12 @@ void MainWindow::loadLastOpens()
         if (isReadOnly!=editor->readOnly()) {
             editor->setReadOnly(isReadOnly);
         }
-        pos = editor->ensureCharPosValid(pos);
-        editor->setCaretPos(pos);
-        editor->setTopPos(
-                    fileObj["top"].toInt(1)
-                    );
-        editor->setLeftPos(
-                    fileObj["left"].toInt(1)
-                    );
+        const bool restored = restoreDraft && !peer && !isReadOnly && editor->restoreContestDraft();
+        if (!restored || !interrupted.contains(editorFilename)) {
+            editor->setCaretPos(editor->ensureCharPosValid(pos));
+            editor->setTopPos(fileObj["top"].toInt(1));
+            editor->setLeftPos(fileObj["left"].toInt(1));
+        }
         if (fileObj["focused"].toBool(false))
             focusedEditor = editor;
         //mVisitHistoryManager->removeFile(editorFilename);
@@ -5682,6 +5754,10 @@ void MainWindow::onFileChanged(const QString &path)
                     int top = e->topPos();
                     QSynedit::CharPos caretPos = e->caretPos();
                     e->loadFile();
+                    if (e->isContestDraft()) {
+                        e->releaseContestDraft();
+                        statusBar()->showMessage(tr("Opened as a regular file. Automatic draft saving is off."), 7000);
+                    }
                     mEditorManager->activeEditorAndSetCaret(e, QSynedit::CharPos{0,caretPos.line});
                     e->setTopPos(top);
                 } catch(FileError err) {
@@ -6240,7 +6316,13 @@ void MainWindow::onCompileFinished(QString filename, bool isCheckSyntax)
       // check syntax in back, don't change message panel
     } else if (ui->tableIssues->count() == 0) {
         // Close it if there's nothing to show
-        if (ui->tabMessages->currentIndex() == i)
+        const bool cleanDraftRun = mCompileSuccessionTask
+                && mCompileSuccessionTask->type == CompileSuccessionTaskType::RunNormal
+                && !mCompileSuccessionTask->workingDirectory.isEmpty()
+                && mCompilerManager->compileErrorCount() == 0
+                && fileExists(mCompileSuccessionTask->execName)
+                && ui->tabMessages->currentWidget() == ui->tabToolsOutput;
+        if ((ui->tabMessages->currentIndex() == i && mCompilerManager->compileErrorCount() == 0) || cleanDraftRun)
             stretchMessagesPanel(false);
     } else {
         if (ui->tabMessages->currentIndex() != i) {
@@ -6256,8 +6338,26 @@ void MainWindow::onCompileFinished(QString filename, bool isCheckSyntax)
 
     if (!isCheckSyntax) {
         //run succession task if there aren't any errors
-        if (mCompileSuccessionTask && mCompilerManager->compileErrorCount()==0) {
+        if (mCompilerManager->compileErrorCount() != 0)
+            mCompileSuccessionTask.reset();
+        const QString output = mDraftBuildOutput;
+        mDraftBuildOutput.clear();
+        if (!output.isEmpty() && mCompilerManager->compileErrorCount() == 0) {
+            Editor *source = mEditorManager->getOpenedEditor(filename);
+            if (!source || !source->isContestDraft() || source->modified()
+                    || source->executablePath(output) != output) {
+                if (mCompileSuccessionTask) {
+                    mCompileSuccessionTask.reset();
+                    statusBar()->showMessage(tr("The draft changed or closed during compilation. Run again to use the latest code."), 7000);
+                }
+            } else if (fileExists(output)) {
+                if (!mFileWorkflowLoader->active()->rememberDraftBuild(source->document().get(), source->text()))
+                    statusBar()->showMessage(tr("Compiled, but the last successful source could not be backed up."), 7000);
+            }
+        }
+        if (mCompileSuccessionTask) {
             if (!fileExists(mCompileSuccessionTask->execName)) {
+                mCompileSuccessionTask.reset();
                 QMessageBox::critical(this,tr("Compile Failed"),
                                       tr("Failed to generate the executable.")+"<BR/><BR/>"
                                       +tr("Please check detail info in \"Tools Output\" panel."));
@@ -6317,13 +6417,16 @@ void MainWindow::onCompileFinished(QString filename, bool isCheckSyntax)
             } else {
                 switch (mCompileSuccessionTask->type) {
                 case MainWindow::CompileSuccessionTaskType::RunNormal:
-                    runExecutable(mCompileSuccessionTask->execName,QString(),RunType::Normal, mCompileSuccessionTask->binDirs);
+                    runExecutable(mCompileSuccessionTask->execName,QString(),RunType::Normal,
+                                  mCompileSuccessionTask->binDirs, mCompileSuccessionTask->workingDirectory);
                     break;
                 case MainWindow::CompileSuccessionTaskType::RunProblemCases:
-                    runExecutable(mCompileSuccessionTask->execName,QString(),RunType::ProblemCases, mCompileSuccessionTask->binDirs);
+                    runExecutable(mCompileSuccessionTask->execName,QString(),RunType::ProblemCases,
+                                  mCompileSuccessionTask->binDirs, mCompileSuccessionTask->workingDirectory);
                     break;
                 case MainWindow::CompileSuccessionTaskType::RunCurrentProblemCase:
-                    runExecutable(mCompileSuccessionTask->execName,QString(),RunType::CurrentProblemCase, mCompileSuccessionTask->binDirs);
+                    runExecutable(mCompileSuccessionTask->execName,QString(),RunType::CurrentProblemCase,
+                                  mCompileSuccessionTask->binDirs, mCompileSuccessionTask->workingDirectory);
                     break;
                 case MainWindow::CompileSuccessionTaskType::Debug:
                     debug();

@@ -50,7 +50,7 @@ public:
 
 signals:
     void compileStarted();
-    void compileFinished(const QString& filename);
+    void compileFinished(const QString& filename, bool succeeded);
     void compileOutput(const QString& msg);
     void compileIssue(PCompileIssue issue);
     void compileErrorOccured(const QString& reason);
@@ -87,7 +87,7 @@ protected:
             QSet<QString>& parsedFiles);
     void log(const QString& msg);
     void error(const QString& msg);
-    void runCommand(const QString& cmd, const QStringList& arguments, const QString& workingDir, const QByteArray& inputText=QByteArray(), const QString& outputFile=QString());
+    bool runCommand(const QString& cmd, const QStringList& arguments, const QString& workingDir, const QByteArray& inputText=QByteArray(), const QString& outputFile=QString());
     QString escapeCommandForLog(const QString &cmd, const QStringList &arguments);
 
 protected:
@@ -98,8 +98,8 @@ protected:
     QList<QStringList> mExtraArgumentsList;
     QList<QString> mExtraOutputFilesList;
     QString mOutputFile;
-    int mErrorCount;
-    int mWarningCount;
+    int mErrorCount = 0;
+    int mWarningCount = 0;
     PCompileIssue mLastIssue;
     QString mFilename;
     QString mDirectory;

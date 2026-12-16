@@ -27,11 +27,12 @@
 
 FileCompiler::FileCompiler(const QString &filename, const QByteArray &encoding,
                            FileType fileType,
-                           CppCompileType compileType, bool onlyCheckSyntax):
+                           CppCompileType compileType, bool onlyCheckSyntax, const QString &executable):
     Compiler{filename, onlyCheckSyntax},
     mEncoding{encoding},
     mCompileType{compileType},
-    mFileType{fileType}
+    mFileType{fileType},
+    mExecutable{executable}
 {
 
 }
@@ -96,7 +97,8 @@ bool FileCompiler::prepareForCompile()
             mArguments << "-c";
             break;
         case CompilerSet::CompilationStage::GenerateExecutable:
-            mOutputFile = changeFileExt(mFilename,compilerSet()->executableSuffix());
+            mOutputFile = mExecutable.isEmpty() ? changeFileExt(mFilename,compilerSet()->executableSuffix())
+                                                : mExecutable;
         }
 #ifdef ENABLE_SDCC
         if (compilerSet()->compilerType()==CompilerType::SDCC) {
@@ -212,7 +214,7 @@ bool FileCompiler::prepareForCompile()
 
 bool FileCompiler::prepareForRebuild()
 {
-    QString exeName=compilerSet()->getOutputFilename(mFilename);
+    QString exeName = mExecutable.isEmpty() ? compilerSet()->getOutputFilename(mFilename) : mExecutable;
 
     QFile file(exeName);
 

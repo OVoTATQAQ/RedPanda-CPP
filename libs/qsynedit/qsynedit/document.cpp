@@ -836,7 +836,7 @@ void Document::loadFromFile(const QString& filename, const QByteArray& encoding,
 
 
 
-void Document::saveToFile(QFile &file, const QByteArray& encoding, QByteArray& realEncoding) const
+void Document::saveToFile(QFileDevice &file, const QByteArray& encoding, QByteArray& realEncoding) const
 {
     Q_ASSERT(encoding!=ENCODING_AUTO_DETECT);
     QMutexLocker locker(&mMutex);

@@ -90,6 +90,7 @@ bool Debugger::startClient(int compilerSetIndex,
     if (mClient!=nullptr)
         return false;
     mCurrentSourceFile = sourceFile;
+    mInferiorWorkingDirectory = QFileInfo(sourceFile.isEmpty() ? inferior : sourceFile).absolutePath();
     PCompilerSet compilerSet = pSettings->compilerSets().getSet(compilerSetIndex);
     if (!compilerSet) {
         compilerSet = pSettings->compilerSets().defaultSet();
@@ -153,6 +154,7 @@ bool Debugger::startClient(int compilerSetIndex,
         if (pSettings->executor().useParams())
             params = parseArgumentsWithoutVariables(pSettings->executor().params());
         mTarget = new DebugTarget(inferior,compilerSet->debugServer(),pSettings->debugger().GDBServerPort(),params);
+        mTarget->setWorkingDirectory(mInferiorWorkingDirectory);
         if (pSettings->executor().redirectInput())
             mTarget->setInputFile(pSettings->executor().inputFilename());
         mTarget->addBinDirs(binDirs);
@@ -1240,7 +1242,7 @@ void DebugTarget::run()
         &pSettings->dirs()
     );
 #endif
-    QString workingDir = QFileInfo(mInferior).path();
+    QString workingDir = mWorkingDirectory.isEmpty() ? QFileInfo(mInferior).path() : mWorkingDirectory;
 
     QProcess process;
     process.setProgram(cmd);

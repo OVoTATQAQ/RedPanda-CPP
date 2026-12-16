@@ -18,11 +18,13 @@
 #define SESSIONAIPLUGIN_H
 
 #include "codenaming.h"
+#include "contestdrafts.h"
 #include "src/addon/fileworkflow.h"
 #include <QHash>
 #include <QTranslator>
 
 class QDockWidget;
+class QAction;
 
 class SessionAiPlugin : public QObject, public FileWorkflow {
     Q_OBJECT
@@ -35,19 +37,43 @@ public:
     QString suggestedPath(const QObject *document) const override;
     std::optional<bool> firstSave(const QObject *document, bool force,
             const std::function<bool(const QString &)> &saveAs) override;
+    bool isDraft(const QObject *doc) const override { return mDrafts.contains(doc); }
+    QStringList interruptedDrafts() const override {
+        return mPreferences.contestMode ? mDrafts.interrupted() : QStringList{};
+    }
+    bool restoreDraft(QObject *doc, const QString &path, DraftPosition *position) override;
+    void releaseDraft(const QObject *doc, const DraftPosition *position) override {
+        mDrafts.release(doc, position);
+    }
+    bool saveDraft(const QObject *doc, const DraftPosition &position,
+                   const WriteDraft &write, QString &error) override {
+        return mDrafts.save(doc, position, write, error);
+    }
+    QString draftExecutable(const QObject *doc, const QString &regularOutput) override {
+        return mDrafts.executable(doc, regularOutput);
+    }
+    bool rememberDraftBuild(const QObject *doc, const QString &source) override {
+        return mDrafts.rememberBuild(doc, source);
+    }
 
 private:
-    QString saveDirectory();
+    QString proposedDirectory() const;
+    void watchDocument(QObject *document);
+    void setupDraftMenu(const FileWorkflowContext &context);
 
     struct PendingFile {
         QString path;
         bool direct = false;
     };
     QHash<const QObject *, PendingFile> mPendingFiles;
+    ContestDrafts mDrafts;
     CodeNaming::Preferences mPreferences;
     QTranslator mTranslator;
-    QString mDirectoryError;
     QDockWidget *mDock = nullptr;
+    QMenu *mDraftMenu = nullptr;
+    QAction *mReopen = nullptr;
+    QAction *mLastBuild = nullptr;
+    QAction *mDraftSeparator = nullptr;
 };
 
 #endif

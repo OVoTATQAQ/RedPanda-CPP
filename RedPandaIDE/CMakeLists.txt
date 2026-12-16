@@ -26,7 +26,7 @@ else()
     install(TARGETS sessionai DESTINATION "${plugin_install_dir}")
 endif()
 
-target_qt_plain_cpp(sessionai plugins/sessionai/codenaming)
+target_qt_plain_cpp(sessionai plugins/sessionai/codenaming plugins/sessionai/contestdrafts)
 target_moc_classes(sessionai
     plugins/sessionai/aifilenamewidget
     plugins/sessionai/editornewfileswidget
@@ -618,7 +618,8 @@ elseif(MACOS)
         ${app_icon})
 endif()
 
-add_executable(test-codenaming test/test-codenaming.cpp plugins/sessionai/codenaming.cpp)
+add_executable(test-codenaming test/test-codenaming.cpp plugins/sessionai/codenaming.cpp
+    plugins/sessionai/contestdrafts.cpp)
 target_include_directories(test-codenaming PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test-codenaming PRIVATE Qt::Core Qt::Test)
 add_test(NAME test-codenaming COMMAND test-codenaming)

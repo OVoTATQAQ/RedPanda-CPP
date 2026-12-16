@@ -28,6 +28,8 @@
 #include "debugger/debugger.h"
 #include "utils/parser.h"
 #include <QApplication>
+#include <QStatusBar>
+#include <QTimer>
 
 EditorManager::EditorManager(QTabWidget* leftPageWidget,
       QTabWidget* rightPageWidget,
@@ -126,12 +128,24 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
         }
         if (!fileTemplate.isEmpty()) {
             e->insertCodeSnippet(fileTemplate);
-            e->setCaretPosition(e->fileBegin());
+            if (!e->isContestDraft() || !fileTemplate.contains(USER_CODE_IN_INSERT_POS))
+                e->setCaretPosition(e->fileBegin());
+            else {
+                // The editor has no usable viewport until its tab is shown.
+                QTimer::singleShot(0, e, [e]() {
+                    if (e->isNew() && !e->modified() && e->isVisible()) {
+                        const int start = e->caretLine() < e->linesInWindow() - 2
+                                ? 0 : qMax(0, e->caretLine() - e->linesInWindow() / 2);
+                        e->setTopPos(start * e->textHeight());
+                    }
+                });
+            }
             e->setModified(false);
         }
     }
     e->setAutoBackupEnabled(true);
-    parentPageControl->addTab(e, e->caption());
+    const int tab = parentPageControl->addTab(e, e->caption());
+    parentPageControl->setTabToolTip(tab, e->suggestedSaveName());
     updateLayout();
     e->setFunctionTooltip(pMainWindow->functionTip());
     e->setCompletionPopup(pMainWindow->completionPopup());
@@ -143,6 +157,9 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     connect(e, &Editor::showOccured, this, &EditorManager::onEditorShown);
     connect(e, &Editor::fileSaving, this, &EditorManager::onFileSaving);
     connect(e, &Editor::fileSaved, this, &EditorManager::onFileSaved);
+    connect(e, &Editor::draftStatus, this, [](const QString &message) {
+        pMainWindow->statusBar()->showMessage(message, 6000);
+    });
     connect(e, &Editor::fileSaveAsed, this, &EditorManager::onFileSaveAsed);
     connect(e, &Editor::fileRenamed, this, &EditorManager::onFileRenamed);
     connectStructuralSignals(e);
@@ -250,6 +267,8 @@ void EditorManager::doRemoveEditor(Editor *e)
             mStructuralWired[doc.get()] = peer;
         }
     }
+    if (peer && e->autoBackupEnabled())
+        peer->setAutoBackupEnabled(true);
     // keep the watch while another view of the same file is still open
     if (!getOpenedEditor(e->filename()))
         pMainWindow->fileSystemWatcher()->removePath(e->filename());
@@ -687,13 +706,16 @@ bool EditorManager::closeEditor(Editor* editor, bool transferFocus, bool force) 
     QMutexLocker locker(&mMutex);
     if (editor == nullptr)
         return false;
-    if (force) {
+    if (editor->isContestDraft()) {
+        if (editor->modified() && !editor->saveContestDraft(true))
+            return false;
+    } else if (force) {
         editor->save(true,false);
     } else if ( (editor->modified()) && (!editor->empty())) {
         // ask user if he wants to save
         QMessageBox::StandardButton reply;
         reply = QMessageBox::question(editor,QObject::tr("Save"),
-                                      QString(QObject::tr("Save changes to %1?")).arg(editor->filename()),
+                                      QString(QObject::tr("Save changes to %1?")).arg(editor->suggestedSaveName()),
                                       QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel);
         if (reply == QMessageBox::Cancel) {
             return false;
@@ -721,8 +743,10 @@ bool EditorManager::closeEditor(Editor* editor, bool transferFocus, bool force) 
         if (!editor->isNew() && pMainWindow->visitHistoryManager()->addFile(editor->filename())) {
             pMainWindow->rebuildOpenedFileHisotryMenu();
         }
-        if (!peerOf(editor))
+        if (!peerOf(editor)) {
+            editor->releaseContestDraft(true);
             editor->clearBreakpoints();
+        }
         doRemoveEditor(editor);
     }
     updateLayout();

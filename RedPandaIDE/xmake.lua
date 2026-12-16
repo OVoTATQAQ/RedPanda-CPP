@@ -349,7 +349,8 @@ target("sessionai")
     add_rules("qt.ts")
     add_frameworks("QtCore", "QtGui", "QtNetwork", "QtWidgets")
     add_includedirs(".")
-    add_files("plugins/sessionai/codenaming.cpp", "plugins/sessionai/sessionai_zh_CN.ts")
+    add_files("plugins/sessionai/codenaming.cpp", "plugins/sessionai/contestdrafts.cpp",
+              "plugins/sessionai/sessionai_zh_CN.ts")
     add_moc_classes(
         "plugins/sessionai/sessionaiplugin",
         "plugins/sessionai/aifilenamewidget",
@@ -361,5 +362,6 @@ target("test-codenaming")
     add_frameworks("QtTest")
     set_default(false)
     add_tests("default")
-    add_files("plugins/sessionai/codenaming.cpp", "test/test-codenaming.cpp")
+    add_files("plugins/sessionai/codenaming.cpp", "plugins/sessionai/contestdrafts.cpp",
+              "test/test-codenaming.cpp")
     add_includedirs(".")

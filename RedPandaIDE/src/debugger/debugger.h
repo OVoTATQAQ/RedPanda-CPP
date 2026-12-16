@@ -76,6 +76,7 @@ public:
             bool inferiorHasBreakpoints,
             const QStringList& binDirs,
             const QString& sourceFile=QString());
+    QString inferiorWorkingDirectory() const { return mInferiorWorkingDirectory; }
     void runInferior();
     bool commandRunning() const;
     bool inferiorRunning();
@@ -207,6 +208,7 @@ private:
     qint64 mLastLoadtime;
     qint64 mProjectLastLoadtime;
     QString mCurrentSourceFile;
+    QString mInferiorWorkingDirectory;
     bool mInferiorHasBreakpoints;
     mutable QRecursiveMutex mClientMutex;
 };
@@ -220,6 +222,7 @@ public:
                          const QStringList& arguments,
                          QObject *parent = nullptr);
     void setInputFile(const QString& inputFile);
+    void setWorkingDirectory(const QString &path) { mWorkingDirectory = path; }
     void stopDebug();
     void waitStart();
     const QStringList &binDirs() const;
@@ -229,6 +232,7 @@ signals:
     void processFailed(QProcess::ProcessError error);
 private:
     QString mInferior;
+    QString mWorkingDirectory;
     QStringList mArguments;
     QString mGDBServer;
     int mPort;

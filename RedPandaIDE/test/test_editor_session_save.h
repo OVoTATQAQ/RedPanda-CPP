@@ -30,5 +30,17 @@ private slots:
     void missingPluginRestoresStock();
 #endif
     void collisionKeepsOriginal();
+    void draftIdleSaveAndRecovery();
+    void draftCollisionAndCache();
+    void draftRefusesExternalChanges();
+    void draftSaveAsAndDisable();
+    void draftFolderFailure();
+    void draftReopenAction();
+    void draftCaretAndOwnership();
+    void draftSharedDocumentDebounce();
+    void draftRecoveryRecordFailure();
+    void draftInteractiveRetryAndCancel();
+    void draftBuildPreview();
+    void backupShorterContents();
 };
 #endif

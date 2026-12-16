@@ -72,6 +72,15 @@ The host interface and loader live in `RedPandaIDE/src/addon/fileworkflow*`.
 The runtime switch is under Tools > Plugins. CMake packages a module for shared
 Qt and links the plugin statically for static Qt. Use `--static-file-plugin=y`
 with Xmake and static Qt. The editor tests exercise the plugin through its loader.
+Contest drafts are opt-in under the plugin's New File Saving tab. See
+`docs/session-code-and-ai-naming.md` for the save, recovery and compiler
+contracts. Keep the plugin and host on the same FileWorkflow interface version.
+The `test-codenaming` target also exercises cross-instance ownership and an
+abruptly exiting test child. The real IDE and user profile are never terminated
+by this test. Exclude used portable profiles from packages because the recovery
+directory can contain source code.
+For local Windows builds with static Qt 5 and TLS, see
+`docs/contest-windows.md` and `packages/mingw/build-contest.ps1`.
 
 ## 测试
 

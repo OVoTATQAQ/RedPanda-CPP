@@ -35,6 +35,16 @@ EditorNewFilesWidget::EditorNewFilesWidget(CodeNaming::Preferences &preferences,
     mDefaultSuffix(std::move(defaultSuffix))
 {
     auto layout = new QVBoxLayout(this);
+    mContest = new QCheckBox(tr("Contest drafts for new C/C++ files"), this);
+    mContest->setObjectName("contestDrafts");
+    layout->addWidget(mContest);
+    auto contestHelp = new QLabel(tr("Save after 2 seconds of inactivity, on run or on close. "
+                                     "Number drafts by day and keep executables separate. "
+                                     "Ctrl+Shift+T reopens the last draft. Save As leaves draft mode."), this);
+    contestHelp->setWordWrap(true);
+    contestHelp->setVisible(mPreferences.contestMode);
+    connect(mContest, &QCheckBox::toggled, contestHelp, &QWidget::setVisible);
+    layout->addWidget(contestHelp);
     auto form = new QFormLayout;
     auto folder = new QWidget(this);
     auto folderLayout = new QHBoxLayout(folder);
@@ -64,6 +74,13 @@ EditorNewFilesWidget::EditorNewFilesWidget(CodeNaming::Preferences &preferences,
     auto help = new QLabel(tr("When unchecked, the first Save opens Save As in the chosen folder. Occupied names receive a numeric suffix when saving directly. Settings apply to standalone files created afterwards; existing files keep their paths."), this);
     help->setWordWrap(true);
     layout->addWidget(help);
+    connect(mContest, &QCheckBox::toggled, this, [this, help](bool on) {
+        mFolderRule->setEnabled(!on);
+        mFilenameRule->setEnabled(!on);
+        mDirectSave->setEnabled(!on);
+        help->setVisible(!on);
+        updatePreview();
+    });
     mPreview = new QLabel(this);
     mPreview->setTextFormat(Qt::PlainText);
     mPreview->setWordWrap(true);
@@ -88,12 +105,13 @@ EditorNewFilesWidget::EditorNewFilesWidget(CodeNaming::Preferences &preferences,
     mFolderRule->setCurrentIndex(mFolderRule->findData(int(mPreferences.folderRule)));
     mFilenameRule->setCurrentIndex(mFilenameRule->findData(int(mPreferences.filenameRule)));
     mDirectSave->setChecked(mPreferences.directSave);
+    mContest->setChecked(mPreferences.contestMode);
     updatePreview();
 }
 
 void EditorNewFilesWidget::apply()
 {
-    QString root = QDir::fromNativeSeparators(mRoot->text().trimmed());
+    QString root = CodeNaming::expandSaveRoot(mRoot->text());
     if (root.isEmpty())
         root = CodeNaming::defaultSaveRoot();
     if (!QDir::isAbsolutePath(root)) {
@@ -105,14 +123,21 @@ void EditorNewFilesWidget::apply()
     mPreferences.folderRule = static_cast<CodeNaming::FolderRule>(mFolderRule->currentData().toInt());
     mPreferences.filenameRule = static_cast<CodeNaming::FilenameRule>(mFilenameRule->currentData().toInt());
     mPreferences.directSave = mDirectSave->isChecked();
+    mPreferences.contestMode = mContest->isChecked();
     mPreferences.save(mSettingsFile);
     mRoot->setText(QDir::toNativeSeparators(mPreferences.root));
+    emit preferencesApplied();
 }
 
 void EditorNewFilesWidget::updatePreview()
 {
-    QString root = QDir::fromNativeSeparators(mRoot->text().trimmed());
+    QString root = CodeNaming::expandSaveRoot(mRoot->text());
     if (root.isEmpty()) root = CodeNaming::defaultSaveRoot();
+    if (mContest->isChecked()) {
+        const QString example = QDate::currentDate().toString("yyyy-MM-dd") + "/01." + mDefaultSuffix();
+        mPreview->setText(tr("Example path: %1").arg(QDir::toNativeSeparators(QDir(root).filePath(example))));
+        return;
+    }
     switch (static_cast<CodeNaming::FolderRule>(mFolderRule->currentData().toInt())) {
     case CodeNaming::FolderRule::PerSession:
         root = QDir(root).filePath("yyyy-MM-dd_HH-mm-ss-zzz_id");

@@ -176,7 +176,12 @@ public:
     void setFilename(const QString& newName);
     QString caption();
     QString suggestedSaveName() const;
-    void setFileWorkflow(FileWorkflow *workflow) { mFileWorkflow = workflow; }
+    void setFileWorkflow(FileWorkflow *workflow);
+    bool isContestDraft() const;
+    bool restoreContestDraft();
+    void releaseContestDraft(bool rememberPosition = false);
+    QString executablePath(const QString &regularOutput) const;
+    bool saveContestDraft(bool interactive, bool doReparse = false);
 
     void applySettings();
     void applyColorScheme(const QString& schemeName);
@@ -348,6 +353,7 @@ public:
 signals:
     void fileSaving(Editor *e, const QString& filename);
     void fileSaveError(Editor *e, const QString& filename, const QString& reason);
+    void draftStatus(const QString &message);
     void fileSaved(Editor *e, const QString& filename);
     void fileRenamed(Editor *e, const QString& oldFilename, const QString& newFilename);
     void fileSaveAsed(Editor *e, const QString& oldFilename, const QString& newFilename);
@@ -451,13 +457,14 @@ private:
 
 private:
     bool mInited;
-    QDateTime mBackupTime;
-    QFile* mBackupFile;
+    QString mBackupPath;
     QByteArray mEditorEncoding; // the encoding type set by the user
     QByteArray mFileEncoding; // the real encoding of the file (auto detected)
     QString mFilename;
     //QTabWidget* mParentPageControl;
     FileWorkflow *mFileWorkflow = nullptr;
+    QTimer mDraftSaveTimer;
+    bool mSavingDraft = false;
     bool mIsNew;
     bool mInProject;
 

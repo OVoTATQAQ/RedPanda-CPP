@@ -18,17 +18,28 @@
 #include "aifilenamewidget.h"
 #include "editornewfileswidget.h"
 #include <QApplication>
+#include <QAction>
+#include <QClipboard>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QMainWindow>
 #include <QMenu>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSettings>
 #include <QLocale>
 #include <QMessageBox>
 #include <QTabWidget>
+#include <QStatusBar>
+#include <QUuid>
 #include <QVariant>
+#include <QVBoxLayout>
 
 void SessionAiPlugin::activate(const FileWorkflowContext &context, bool showPanel)
 {
@@ -43,8 +54,8 @@ void SessionAiPlugin::activate(const FileWorkflowContext &context, bool showPane
     mDock = new QDockWidget(tr("Session folders and AI filenames"), context.window);
     mDock->setObjectName("AIFileNameDock");
     auto tabs = new QTabWidget(mDock);
-    tabs->addTab(new EditorNewFilesWidget(mPreferences, context.settingsFile, context.defaultSuffix, tabs),
-                 tr("New File Saving"));
+    auto files = new EditorNewFilesWidget(mPreferences, context.settingsFile, context.defaultSuffix, tabs);
+    tabs->addTab(files, tr("New File Saving"));
     tabs->addTab(new AiFilenameWidget(context, tabs), tr("AI filename"));
     mDock->setWidget(tabs);
     if (!context.window->restoreDockWidget(mDock)) {
@@ -54,68 +65,162 @@ void SessionAiPlugin::activate(const FileWorkflowContext &context, bool showPane
     context.viewMenu->addAction(mDock->toggleViewAction());
     if (showPanel)
         mDock->show();
-    saveDirectory();
+    mDrafts.init(context.settingsFile);
+    setupDraftMenu(context);
+    connect(files, &EditorNewFilesWidget::preferencesApplied, mDock, [this]() {
+        if (mReopen) mReopen->setVisible(mPreferences.contestMode);
+        if (mLastBuild) mLastBuild->setVisible(mPreferences.contestMode);
+        if (mDraftSeparator) mDraftSeparator->setVisible(mPreferences.contestMode);
+        if (mDraftMenu) mDraftMenu->menuAction()->setVisible(mPreferences.contestMode);
+    });
 }
 
 void SessionAiPlugin::deactivate()
 {
     // The dock owns both pages, the view-menu action and the network manager.
+    delete mReopen;
+    mReopen = nullptr;
+    delete mLastBuild;
+    mLastBuild = nullptr;
+    delete mDraftSeparator;
+    mDraftSeparator = nullptr;
+    delete mDraftMenu;
+    mDraftMenu = nullptr;
     delete mDock;
     mDock = nullptr;
     mPendingFiles.clear();
-    mDirectoryError.clear();
+    mDrafts.clear();
     qApp->removeTranslator(&mTranslator);
 #ifdef QT_STATICPLUGIN
     Q_CLEANUP_RESOURCE(sessionai_qmake_qmake_qm_files);
 #endif
 }
 
-QString SessionAiPlugin::saveDirectory()
+void SessionAiPlugin::setupDraftMenu(const FileWorkflowContext &context)
 {
-    QString error;
-    QString directory;
-    if (mPreferences.folderRule == CodeNaming::FolderRule::PerSession) {
-        // A launch keeps its folder even if the user unloads and reloads the plugin.
-        static constexpr auto key = "sessionAiLaunchDirectories";
-        QVariantMap folders = qApp->property(key).toMap();
-        directory = folders.value(mPreferences.root).toString();
-        if (directory.isEmpty()) {
-            directory = CodeNaming::createSessionDirectory(mPreferences.root, &error);
-            if (!directory.isEmpty()) {
-                folders.insert(mPreferences.root, directory);
-                qApp->setProperty(key, folders);
-            }
-        } else if (!QDir().mkpath(directory)) {
-            error = directory;
-            directory.clear();
-        }
-    } else {
-        directory = CodeNaming::createSaveDirectory(mPreferences.root, mPreferences.folderRule, &error);
+    if (!context.fileMenu || !context.reopenDraft)
+        return;
+    mReopen = new QAction(tr("Reopen closed contest draft"), mDock);
+    mReopen->setObjectName("reopenContestDraft");
+    mReopen->setShortcut(QKeySequence("Ctrl+Shift+T"));
+    context.fileMenu->insertAction(context.fileMenuAnchor, mReopen);
+    mDraftMenu = new QMenu(tr("Recent contest drafts"), mDock);
+    mDraftMenu->setObjectName("recentContestDrafts");
+    context.fileMenu->insertMenu(context.fileMenuAnchor, mDraftMenu);
+    mLastBuild = new QAction(tr("View last successfully compiled source"), mDock);
+    mLastBuild->setObjectName("lastContestBuild");
+    context.fileMenu->insertAction(context.fileMenuAnchor, mLastBuild);
+    if (context.fileMenuAnchor) {
+        mDraftSeparator = context.fileMenu->insertSeparator(context.fileMenuAnchor);
+        mDraftSeparator->setVisible(mPreferences.contestMode);
     }
-    if (!error.isEmpty() && error != mDirectoryError)
-        QMessageBox::warning(mDock, tr("Code folder"),
-                             tr("Cannot create the code folder in %1. New files will use Save As.").arg(error));
-    mDirectoryError = error;
+    mReopen->setVisible(mPreferences.contestMode);
+    mLastBuild->setVisible(mPreferences.contestMode);
+    mDraftMenu->menuAction()->setVisible(mPreferences.contestMode);
+
+    connect(mLastBuild, &QAction::triggered, mDock, [this, context]() {
+        const QString path = context.currentFile ? context.currentFile().filename : QString();
+        const QString text = mDrafts.lastBuild(path);
+        if (text.isEmpty()) {
+            context.window->statusBar()->showMessage(tr("No successful build saved for this draft yet."), 5000);
+            return;
+        }
+        auto dialog = new QDialog(mDock);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(tr("Last successful build of %1 (read-only)").arg(QFileInfo(path).fileName()));
+        auto layout = new QVBoxLayout(dialog);
+        auto preview = new QPlainTextEdit(dialog);
+        preview->setObjectName("lastContestBuildSource");
+        preview->setReadOnly(true);
+        preview->setLineWrapMode(QPlainTextEdit::NoWrap);
+        preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        preview->setPlainText(text);
+        layout->addWidget(preview);
+        auto buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+        auto copy = buttons->addButton(tr("Copy all code"), QDialogButtonBox::ActionRole);
+        connect(copy, &QPushButton::clicked, dialog, [text]() { QApplication::clipboard()->setText(text); });
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog->resize(780, 540);
+        dialog->show();
+    });
+
+    connect(mReopen, &QAction::triggered, mDock, [this, context]() {
+        const QStringList paths = mDrafts.recent(context.isOpen);
+        if (paths.isEmpty()) {
+            context.window->statusBar()->showMessage(tr("No closed contest drafts."), 4000);
+            return;
+        }
+        context.reopenDraft(paths.first());
+    });
+    connect(mDraftMenu, &QMenu::aboutToShow, mDock, [this, context]() {
+        mDraftMenu->clear();
+        for (const QString &path : mDrafts.recent(context.isOpen)) {
+            const QFileInfo info(path);
+            QAction *action = mDraftMenu->addAction(info.dir().dirName() + "  /  " + info.fileName());
+            action->setToolTip(QDir::toNativeSeparators(path));
+            connect(action, &QAction::triggered, mDock, [context, path]() { context.reopenDraft(path); });
+        }
+        if (mDraftMenu->isEmpty())
+            mDraftMenu->addAction(tr("No closed contest drafts."))->setEnabled(false);
+    });
+}
+
+QString SessionAiPlugin::proposedDirectory() const
+{
+    QDir root(mPreferences.root);
+    if (mPreferences.folderRule == CodeNaming::FolderRule::Fixed)
+        return root.absolutePath();
+    if (mPreferences.folderRule == CodeNaming::FolderRule::PerDay)
+        return root.filePath(QDate::currentDate().toString("yyyy-MM-dd"));
+
+    // Reuse the same proposal across plugin toggles. Create it only on save.
+    static constexpr auto key = "sessionAiLaunchDirectories";
+    QVariantMap folders = qApp->property(key).toMap();
+    QString directory = folders.value(mPreferences.root).toString();
+    if (directory.isEmpty()) {
+        directory = root.filePath(QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss-zzz")
+                + "_" + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
+        folders.insert(mPreferences.root, directory);
+        qApp->setProperty(key, folders);
+    }
     return directory;
+}
+
+void SessionAiPlugin::watchDocument(QObject *document)
+{
+    connect(document, &QObject::destroyed, mDock, [this](QObject *doc) {
+        mPendingFiles.remove(doc);
+        mDrafts.release(doc);
+    });
+}
+
+bool SessionAiPlugin::restoreDraft(QObject *doc, const QString &path, DraftPosition *position)
+{
+    if (!mPreferences.contestMode || !mDrafts.restore(doc, path, position))
+        return false;
+    watchDocument(doc);
+    return true;
 }
 
 void SessionAiPlugin::newFile(QObject *document, const QString &filename, int number)
 {
-    const QString directory = saveDirectory();
-    if (directory.isEmpty())
-        return;
-    QString stem = CodeNaming::defaultFileStem(mPreferences.filenameRule, number);
     const QString suffix = QFileInfo(filename).suffix();
+    watchDocument(document);
+    if (mPreferences.contestMode && (suffix == "cpp" || suffix == "c")) {
+        mDrafts.create(document, mPreferences.root, suffix);
+        return;
+    }
+    QString stem = CodeNaming::defaultFileStem(mPreferences.filenameRule, number);
     if (!suffix.isEmpty())
         stem += "." + suffix;
-    mPendingFiles.insert(document, {QDir(directory).filePath(stem), mPreferences.directSave});
-    connect(document, &QObject::destroyed, mDock, [this](QObject *doc) {
-        mPendingFiles.remove(doc);
-    });
+    mPendingFiles.insert(document, {QDir(proposedDirectory()).filePath(stem), mPreferences.directSave});
 }
 
 QString SessionAiPlugin::suggestedPath(const QObject *document) const
 {
+    if (mDrafts.contains(document))
+        return mDrafts.path(document);
     return mPendingFiles.value(document).path;
 }
 
@@ -126,6 +231,14 @@ std::optional<bool> SessionAiPlugin::firstSave(const QObject *document, bool for
     if (it == mPendingFiles.constEnd() || (!it->direct && !force))
         return std::nullopt;
 
+    const QDir folder = QFileInfo(it->path).absoluteDir();
+    if (!folder.mkpath(".")) {
+        QMessageBox::warning(mDock, tr("Code folder"),
+                             tr("Cannot create the code folder in %1. New files will use Save As.").arg(folder.path()));
+        if (force)
+            return false;
+        return std::nullopt;
+    }
     QString error;
     const QString destination = CodeNaming::reserveFile(it->path, &error);
     if (destination.isEmpty()) {

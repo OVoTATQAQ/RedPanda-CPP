@@ -249,6 +249,10 @@ void AiFilenameWidget::saveSuggested()
     QString suffix = source.suffix();
     QString requested = source.absoluteDir().filePath(stem + (suffix.isEmpty() ? QString() : "." + suffix));
     QString error;
+    if (!source.absoluteDir().mkpath(".")) {
+        mStatus->setText(tr("Cannot create file: %1").arg(source.absolutePath()));
+        return;
+    }
     QString destination = CodeNaming::reserveFile(requested, &error);
     if (destination.isEmpty()) {
         mStatus->setText(tr("Cannot create file: %1").arg(error));

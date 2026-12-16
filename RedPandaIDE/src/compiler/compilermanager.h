@@ -49,7 +49,8 @@ public:
     bool backgroundSyntaxChecking() const;
     bool running() const;
 
-    void compile(const QString& filename, FileType fileType, const QByteArray& encoding, bool rebuild, CppCompileType compileType);
+    void compile(const QString& filename, FileType fileType, const QByteArray& encoding, bool rebuild,
+                 CppCompileType compileType, const QString &executable = {});
     void compileProject(std::shared_ptr<Project> project, bool rebuild);
     void cleanProject(std::shared_ptr<Project> project);
     void buildProjectMakefile(std::shared_ptr<Project> project);
@@ -93,7 +94,7 @@ private slots:
                       );
     void onRunnerTerminated();
     void onRunnerPausing();
-    void onCompileFinished(const QString& filename);
+    void onCompileFinished(const QString& filename, bool succeeded);
     void onCompileIssue(PCompileIssue issue);
     void onSyntaxCheckFinished(const QString& filename);
     void onSyntaxCheckIssue(PCompileIssue issue);

@@ -26,7 +26,7 @@ public:
     FileCompiler(const QString& filename, const QByteArray& encoding,
                  FileType fileType,
                  CppCompileType compileType,
-                 bool onlyCheckSyntax);
+                 bool onlyCheckSyntax, const QString &executable = {});
     FileCompiler(const FileCompiler&)=delete;
     FileCompiler& operator=(const FileCompiler&)=delete;
 
@@ -37,6 +37,7 @@ private:
     QByteArray mEncoding;
     CppCompileType mCompileType;
     FileType mFileType;
+    QString mExecutable;
     // Compiler interface
 protected:
     bool prepareForRebuild() override;

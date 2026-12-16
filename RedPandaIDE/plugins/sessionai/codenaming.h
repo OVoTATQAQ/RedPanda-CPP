@@ -25,12 +25,14 @@ struct Preferences {
     FolderRule folderRule = FolderRule::PerSession;
     FilenameRule filenameRule = FilenameRule::Numbered;
     bool directSave = true;
+    bool contestMode = false;
 
     static Preferences load(const QString &settingsFile);
     void save(const QString &settingsFile) const;
 };
 
 QString defaultSaveRoot();
+QString expandSaveRoot(const QString &path);
 QString createSaveDirectory(const QString &root, FolderRule rule, QString *error = nullptr);
 QString defaultFileStem(FilenameRule rule, int number);
 QString createSessionDirectory(const QString &root, QString *error = nullptr);

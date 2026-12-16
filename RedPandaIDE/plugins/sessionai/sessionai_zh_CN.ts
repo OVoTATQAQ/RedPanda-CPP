@@ -119,6 +119,14 @@
     <context>
         <name>EditorNewFilesWidget</name>
         <message>
+            <source>Contest drafts for new C/C++ files</source>
+            <translation>新建 C/C++ 文件时使用竞赛草稿模式</translation>
+        </message>
+        <message>
+            <source>Save after 2 seconds of inactivity, on run or on close. Number drafts by day and keep executables separate. Ctrl+Shift+T reopens the last draft. Save As leaves draft mode.</source>
+            <translation>停笔 2 秒、运行或关闭时自动保存。草稿按天编号，编译产物单独存放。按 Ctrl+Shift+T 找回最近关闭的草稿。另存为后退出草稿模式。</translation>
+        </message>
+        <message>
             <source>Browse...</source>
             <translation>浏览……</translation>
         </message>
@@ -186,6 +194,34 @@
     <context>
         <name>SessionAiPlugin</name>
         <message>
+            <source>Reopen closed contest draft</source>
+            <translation>重新打开上一份草稿</translation>
+        </message>
+        <message>
+            <source>Recent contest drafts</source>
+            <translation>最近的竞赛草稿</translation>
+        </message>
+        <message>
+            <source>View last successfully compiled source</source>
+            <translation>查看上次编译成功的代码</translation>
+        </message>
+        <message>
+            <source>No successful build saved for this draft yet.</source>
+            <translation>当前草稿还没有保存过编译成功的版本。</translation>
+        </message>
+        <message>
+            <source>Last successful build of %1 (read-only)</source>
+            <translation>%1 上次编译成功的代码（只读）</translation>
+        </message>
+        <message>
+            <source>Copy all code</source>
+            <translation>复制全部代码</translation>
+        </message>
+        <message>
+            <source>No closed contest drafts.</source>
+            <translation>没有已关闭的竞赛草稿。</translation>
+        </message>
+        <message>
             <source>Session folders and AI filenames</source>
             <translation>会话目录与 AI 文件命名</translation>
         </message>
@@ -208,6 +244,25 @@
         <message>
             <source>Cannot create the code folder in %1. New files will use Save As.</source>
             <translation>无法在 %1 创建代码目录。新文件将使用“另存为”。</translation>
+        </message>
+    </context>
+    <context>
+        <name>ContestDrafts</name>
+        <message>
+            <source>Cannot create the draft or recovery folder. Check the save location.</source>
+            <translation>无法创建草稿或恢复记录目录，请检查保存位置。</translation>
+        </message>
+        <message>
+            <source>Another window is saving a draft. Please retry.</source>
+            <translation>另一个窗口正在保存草稿，请重试。</translation>
+        </message>
+        <message>
+            <source>This draft changed on disk or was removed. Use Save As to keep both versions.</source>
+            <translation>磁盘上的草稿已被修改或移走。请另存为，以保留两个版本。</translation>
+        </message>
+        <message>
+            <source>The source was written, but its recovery record could not be saved.</source>
+            <translation>源码已写入，但恢复记录保存失败。</translation>
         </message>
     </context>
 </TS>

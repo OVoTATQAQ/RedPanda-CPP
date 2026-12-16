@@ -19,17 +19,27 @@
 
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QtPlugin>
 #include <functional>
 #include <optional>
 
 class QMainWindow;
+class QAction;
 class QMenu;
+class QFileDevice;
 
 struct StandaloneFile {
     QPointer<QObject> editor;
     QString filename;
     QString text;
+};
+
+struct DraftPosition {
+    int line = -1;
+    int column = -1;
+    int top = 0;
+    int left = 0;
 };
 
 struct FileWorkflowContext {
@@ -39,6 +49,10 @@ struct FileWorkflowContext {
     std::function<StandaloneFile()> currentFile;
     std::function<bool(QObject *, const QString &)> saveFileAs;
     std::function<QString()> defaultSuffix;
+    QMenu *fileMenu = nullptr;
+    std::function<bool(const QString &)> isOpen;
+    std::function<bool(const QString &)> reopenDraft;
+    QAction *fileMenuAnchor = nullptr;
 };
 
 class FileWorkflow {
@@ -53,8 +67,19 @@ public:
     // An empty result leaves the editor's regular Save/Save As workflow in charge.
     virtual std::optional<bool> firstSave(const QObject *document, bool force,
             const std::function<bool(const QString &)> &saveAs) = 0;
+
+    // Draft ownership is explicit. Opening an arbitrary source never opts it in.
+    virtual bool isDraft(const QObject *document) const = 0;
+    virtual QStringList interruptedDrafts() const = 0;
+    virtual bool restoreDraft(QObject *document, const QString &path, DraftPosition *position = nullptr) = 0;
+    virtual void releaseDraft(const QObject *document, const DraftPosition *position = nullptr) = 0;
+    using WriteDraft = std::function<bool(QFileDevice &, QString &)>;
+    virtual bool saveDraft(const QObject *document, const DraftPosition &position,
+                           const WriteDraft &write, QString &error) = 0;
+    virtual QString draftExecutable(const QObject *document, const QString &regularOutput) = 0;
+    virtual bool rememberDraftBuild(const QObject *document, const QString &source) = 0;
 };
 
-#define FileWorkflow_iid "org.redpanda-cpp.FileWorkflow/1.0"
+#define FileWorkflow_iid "org.redpanda-cpp.FileWorkflow/2.0"
 Q_DECLARE_INTERFACE(FileWorkflow, FileWorkflow_iid)
 #endif

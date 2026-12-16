@@ -82,7 +82,8 @@ bool CompilerManager::running() const
     return (mRunner!=nullptr && !mRunner->pausing());
 }
 
-void CompilerManager::compile(const QString& filename, FileType fileType, const QByteArray& encoding, bool rebuild, CppCompileType compileType)
+void CompilerManager::compile(const QString& filename, FileType fileType, const QByteArray& encoding,
+                              bool rebuild, CppCompileType compileType, const QString &executable)
 {
     if (!pSettings->compilerSets().defaultSet()) {
         QMessageBox::critical(mMainWindow,
@@ -106,7 +107,7 @@ void CompilerManager::compile(const QString& filename, FileType fileType, const 
         if (fileType == FileType::NASM){
             mCompiler = new NASMFileCompiler(filename);
         } else  {
-            mCompiler = new FileCompiler(filename,encoding,fileType,compileType,false);
+            mCompiler = new FileCompiler(filename,encoding,fileType,compileType,false,executable);
         }
         mCompiler->setParserForFile(getParserForFile(filename));
         mCompiler->setRebuild(rebuild);
@@ -456,9 +457,11 @@ bool CompilerManager::canCompile(const QString &) const
     return !compiling();
 }
 
-void CompilerManager::onCompileFinished(const QString& filename)
+void CompilerManager::onCompileFinished(const QString& filename, bool succeeded)
 {
     QMutexLocker locker(&mCompileMutex);
+    if (!succeeded && !mCompileErrorCount)
+        ++mCompileErrorCount;
     mCompiler=nullptr;
     emit compileFinished(filename, false);
 }

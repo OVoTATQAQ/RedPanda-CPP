@@ -53,8 +53,9 @@ Compiler::Compiler(const QString &filename, bool onlyCheckSyntax):
 void Compiler::run()
 {
     emit compileStarted();
-    auto action = finally([this]{
-        emit compileFinished(mFilename);
+    bool succeeded = false;
+    auto action = finally([this, &succeeded]{
+        emit compileFinished(mFilename, succeeded);
     });
     try {
         if (!prepareForCompile()){
@@ -67,8 +68,8 @@ void Compiler::run()
         mWarningCount = 0;
         QElapsedTimer timer;
         timer.start();
-        runCommand(mCompiler, mArguments, mDirectory, pipedText());
-        for(int i=0;i<mExtraArgumentsList.count();i++) {
+        bool commandsOk = runCommand(mCompiler, mArguments, mDirectory, pipedText());
+        for (int i = 0; commandsOk && i < mExtraArgumentsList.count(); ++i) {
             if (!beforeRunExtraCommand(i))
                 break;
             QString command = escapeCommandForLog(mExtraCompilersList[i], mExtraArgumentsList[i]);
@@ -77,8 +78,12 @@ void Compiler::run()
             } else {
                 log(tr(" - Command: %1 > %2").arg(command, escapeArgumentForPlatformShell(mExtraOutputFilesList[i], false)));
             }
-            runCommand(mExtraCompilersList[i],mExtraArgumentsList[i],mDirectory, pipedText(),mExtraOutputFilesList[i]);
+            commandsOk = runCommand(mExtraCompilersList[i],mExtraArgumentsList[i],mDirectory, pipedText(),mExtraOutputFilesList[i]);
         }
+        // Tool failures do not always produce a diagnostic we can parse.
+        if (!commandsOk && !mErrorCount)
+            ++mErrorCount;
+        succeeded = commandsOk && !mErrorCount;
         log("");
         log(tr("Compile Result:"));
         log("------------------");
@@ -714,7 +719,7 @@ bool Compiler::parseForceUTF8ForAutolink(const QString &filename, QSet<QString> 
     return false;
 }
 
-void Compiler::runCommand(const QString &cmd, const QStringList &arguments, const QString &workingDir, const QByteArray& inputText, const QString& outputFile)
+bool Compiler::runCommand(const QString &cmd, const QStringList &arguments, const QString &workingDir, const QByteArray& inputText, const QString& outputFile)
 {
     QProcess process;
     mStop = false;
@@ -763,8 +768,8 @@ void Compiler::runCommand(const QString &cmd, const QStringList &arguments, cons
     if (!outputFile.isEmpty()) {
         output.setFileName(outputFile);
         if (!output.open(QFile::WriteOnly | QFile::Truncate)) {
-            this->error(tr("Can't open file \"%1\" for write!"));
-            return;
+            this->error(tr("Can't open file \"%1\" for write!").arg(outputFile));
+            return false;
         };
     }
     process.connect(&process, &QProcess::errorOccurred,
@@ -836,6 +841,7 @@ void Compiler::runCommand(const QString &cmd, const QStringList &arguments, cons
     }
     if (!outputFile.isEmpty())
         output.close();
+    return !mStop && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
 QString Compiler::escapeCommandForLog(const QString &cmd, const QStringList &arguments)

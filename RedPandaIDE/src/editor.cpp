@@ -35,10 +35,14 @@
 #include <memory>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QDebug>
 #include <QMimeData>
 #include <QTemporaryFile>
 #include <QFileSystemWatcher>
+#include <QScopedValueRollback>
+#include <QSaveFile>
+#include <QUuid>
 #include <qsynedit/document.h>
 #include <qsynedit/syntaxer/cpp.h>
 #include <qsynedit/syntaxer/gas.h>
@@ -142,7 +146,6 @@ Editor::Editor(QWidget *parent):
     mAutoBackupEnabled = false;
     mLastFocusOutTime = 0;
     mInited=false;
-    mBackupFile=nullptr;
     mHighlightCharPos1 = CharPos{-1,-1};
     mHighlightCharPos2 = CharPos{-1,-1};
     mCurrentLineModified = false;
@@ -175,9 +178,22 @@ Editor::Editor(QWidget *parent):
 
     connect(&mFunctionTipTimer, &QTimer::timeout,
         this, &Editor::onFunctionTipsTimer);
-    mAutoBackupTimer.setInterval(1000);
+    mAutoBackupTimer.setSingleShot(true);
+    mAutoBackupTimer.setInterval(3500);
     connect(&mAutoBackupTimer, &QTimer::timeout,
                 this, &Editor::onAutoBackupTimer);
+    mDraftSaveTimer.setInterval(2000);
+    mDraftSaveTimer.setTimerType(Qt::PreciseTimer);
+    mDraftSaveTimer.setSingleShot(true);
+    connect(&mDraftSaveTimer, &QTimer::timeout, this, [this]() {
+        if (!isContestDraft() || !modified() || readOnly() || mSavingDraft)
+            return;
+        if (QApplication::activeModalWidget()) {
+            mDraftSaveTimer.start();
+            return;
+        }
+        saveContestDraft(false);
+    });
 
     connect(&mTooltipTimer, &QTimer::timeout,
             this, &Editor::onTooltipTimer);
@@ -270,7 +286,134 @@ void Editor::convertToEncoding(const QByteArray &encoding)
     emit editorEncodingChanged(this);
 }
 
+void Editor::setFileWorkflow(FileWorkflow *workflow)
+{
+    if (mFileWorkflow == workflow)
+        return;
+    const bool wasDraft = isContestDraft();
+    mDraftSaveTimer.stop();
+    mFileWorkflow = workflow;
+    if (wasDraft)
+        initAutoBackup();
+}
+
+bool Editor::isContestDraft() const
+{
+    return mFileWorkflow && !inProject() && mFileWorkflow->isDraft(document().get());
+}
+
+bool Editor::restoreContestDraft()
+{
+    DraftPosition position;
+    if (!mFileWorkflow || inProject() || isNew() || readOnly()
+        || !mFileWorkflow->restoreDraft(document().get(), mFilename, &position))
+        return false;
+    cleanAutoBackup();
+    if (position.line >= 0 && position.column >= 0) {
+        setTopPos(position.top);
+        setLeftPos(position.left);
+        setCaretPos(ensureCharPosValid({position.column, position.line}));
+    }
+    setStatusChanged(QSynedit::StatusChange::Custom0);
+    return true;
+}
+
+void Editor::releaseContestDraft(bool rememberPosition)
+{
+    if (!isContestDraft())
+        return;
+    mDraftSaveTimer.stop();
+    const DraftPosition position{caretLine(), caretCh(), topPos(), leftPos()};
+    mFileWorkflow->releaseDraft(document().get(), rememberPosition ? &position : nullptr);
+    if (!rememberPosition) {
+        initAutoBackup();
+        setStatusChanged(QSynedit::StatusChange::Custom0);
+    }
+}
+
+QString Editor::executablePath(const QString &regularOutput) const
+{
+    if (isContestDraft())
+        return mFileWorkflow->draftExecutable(document().get(), regularOutput);
+    return regularOutput;
+}
+
+bool Editor::saveContestDraft(bool interactive, bool doReparse)
+{
+    if (!isContestDraft() || mSavingDraft || readOnly())
+        return false;
+    QScopedValueRollback<bool> saving(mSavingDraft, true);
+    mDraftSaveTimer.stop();
+    const bool first = isNew();
+    const QString oldName = mFilename;
+    QByteArray encoding = mFileEncoding;
+    const DraftPosition position{caretLine(), caretCh(), topPos(), leftPos()};
+    for (;;) {
+        const QString proposed = suggestedSaveName();
+        if (mFileSystemWatcher && !first)
+            mFileSystemWatcher->removePath(oldName);
+        QString error;
+        emit fileSaving(this, proposed);
+        // Publish the new filename only once both source and metadata are safe.
+        const bool ok = mFileWorkflow->saveDraft(document().get(), position,
+            [this, &encoding](QFileDevice &file, QString &reason) {
+                try {
+                    document()->saveToFile(file, mEditorEncoding, encoding);
+                    return true;
+                } catch (FileError &e) {
+                    reason = e.reason();
+                    return false;
+                }
+            }, error);
+        if (ok)
+            break;
+        if (mFileSystemWatcher && !first && QFileInfo::exists(oldName))
+            mFileSystemWatcher->addPath(oldName);
+        emit fileSaveError(this, proposed, error);
+        const QString message = tr("Draft not saved: %1").arg(error);
+        emit draftStatus(message);
+        if (!interactive)
+            return false;
+        QMessageBox box(QMessageBox::Warning, tr("Save Error"), message,
+                        QMessageBox::Retry | QMessageBox::Cancel, this);
+        auto saveAsButton = box.addButton(tr("Save As"), QMessageBox::ActionRole);
+        box.setTextFormat(Qt::PlainText);
+        const int answer = box.exec();
+        if (box.clickedButton() == saveAsButton)
+            return saveAs(QString(), doReparse);
+        if (answer != QMessageBox::Retry || !isContestDraft())
+            return false;
+    }
+    mFilename = mFileWorkflow->suggestedPath(document().get());
+    mIsNew = false;
+    if (first) {
+        if (mCodeCompletionEnabled && mParser)
+            mParser->invalidateFile(oldName);
+        emit fileSaveAsed(this, oldName, mFilename);
+    }
+    if (mFileEncoding != encoding) {
+        mFileEncoding = encoding;
+        emit fileEncodingChanged(this);
+    }
+    if (mFileSystemWatcher)
+        mFileSystemWatcher->addPath(mFilename);
+    setModified(false);
+    setStatusChanged(QSynedit::StatusChange::Custom0);
+    emit fileSaved(this, mFilename);
+    if (first)
+        emit draftStatus(tr("Draft saved: %1").arg(QDir::toNativeSeparators(mFilename)));
+    if ((first || doReparse) && isVisible()) {
+        reparse();
+        reparseTodo();
+        if (doReparse && mEditorSettings->syntaxCheckWhenSave())
+            checkSyntaxInBack();
+    }
+    return true;
+}
+
 bool Editor::save(bool force, bool doReparse) {
+    if (isContestDraft())
+        return saveContestDraft(true, doReparse);
     if (mIsNew) {
         if (mFileWorkflow && !inProject()) {
             auto result = mFileWorkflow->firstSave(document().get(), force, [this, doReparse](const QString &path) {
@@ -435,7 +578,10 @@ bool Editor::saveAs(const QString &name, bool doCheckSyntax){
         return false;
     }
 
-    initAutoBackup();
+    if (isContestDraft())
+        releaseContestDraft();
+    else
+        initAutoBackup();
     return true;
 }
 
@@ -468,7 +614,10 @@ void Editor::rename(const QString &newName)
     }
     emit fileRenamed(this, oldName, newName);
 
-    initAutoBackup();
+    if (isContestDraft())
+        releaseContestDraft();
+    else
+        initAutoBackup();
     return;
 }
 
@@ -1671,6 +1820,10 @@ void Editor::onStatusChanged(QSynedit::StatusChanges changes)
     mLineCount = lineCount();
     if (changes.testFlag(QSynedit::StatusChange::Modified)) {
         mCurrentLineModified = true;
+        if (isContestDraft() && !mSavingDraft)
+            mDraftSaveTimer.start();
+        if (!mBackupPath.isEmpty())
+            mAutoBackupTimer.start();
         if (!mFilename.isEmpty())
             mCanAutoSave = true;
     }
@@ -1790,13 +1943,8 @@ void Editor::onStatusChanged(QSynedit::StatusChanges changes)
         }
     }
 
-    if (changes.testFlag(QSynedit::StatusChange::ModifyChanged)
-        || changes.testFlag(QSynedit::StatusChange::Modified)
-        || changes.testFlag(QSynedit::StatusChange::Selection)
-        || changes.testFlag(QSynedit::StatusChange::ReadOnlyChanged)) {
-        if (!readOnly())
-            initAutoBackup();
-    }
+    if (changes.testFlag(QSynedit::StatusChange::ReadOnlyChanged))
+        initAutoBackup();
 }
 
 void Editor::onGutterClicked(Qt::MouseButton button, int , int , int line)
@@ -1831,14 +1979,8 @@ void Editor::onFunctionTipsTimer()
 
 void Editor::onAutoBackupTimer()
 {
-    if (!mAutoBackupEnabled)
-        return;
-    if (mBackupTime>lastModifyTime())
-        return;
-    QDateTime current=QDateTime::currentDateTime();
-    if (lastModifyTime().secsTo(current) <= 3)
-        return;
-    saveAutoBackup();
+    if (mAutoBackupEnabled && !readOnly() && !isContestDraft())
+        saveAutoBackup();
 }
 
 void Editor::onTooltipTimer()
@@ -3503,57 +3645,31 @@ void Editor::showHeaderCompletion(bool autoComplete, bool forceShow)
 void Editor::initAutoBackup()
 {
     cleanAutoBackup();
-    if (mAutoBackupEnabled)
+    if (!mAutoBackupEnabled || !mEditorSettings || !mEditorSettings->enableEditTempBackup()
+            || isContestDraft() || readOnly() || mFilename.isEmpty())
         return;
-    if (!mEditorSettings->enableEditTempBackup())
-        return;
-    if (readOnly())
-        return;
-    QFileInfo fileInfo(mFilename);
-    if (fileInfo.isAbsolute()) {
-        mBackupFile=new QFile(getFilePath(
-                                extractFileDir(mFilename),
-                                extractFileName(mFilename)+QString(".%1.editbackup").arg(QDateTime::currentSecsSinceEpoch())));
-        if (mBackupFile->open(QFile::Truncate|QFile::WriteOnly)) {
-            saveAutoBackup();
-        } else {
-            cleanAutoBackup();
-        }
-    } else {
-        mBackupFile=new QFile(
-                    getFilePath(QDir::currentPath(),
-                        mFilename+QString(".%1.editbackup").arg(QDateTime::currentSecsSinceEpoch())));
-        if (!mBackupFile->open(QFile::Truncate|QFile::WriteOnly)) {
-            mBackupFile->setParent(nullptr);
-            delete mBackupFile;
-            mBackupFile=nullptr;
-        }
-    }
-    if (mBackupFile) {
-        mAutoBackupTimer.start();
-    }
+    mBackupPath = QFileInfo(mFilename).absoluteFilePath() + "."
+            + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".editbackup";
+    if (!isNew() || modified())
+        saveAutoBackup();
 }
 
 void Editor::saveAutoBackup()
 {
-    if (mBackupFile) {
-        mBackupFile->reset();
-        mBackupTime=QDateTime::currentDateTime();
-        mBackupFile->write(text().toUtf8());
-        mBackupFile->flush();
-        //qDebug()<<mBackupTime<<mBackupFile->size()<<mBackupFile->fileName();
-    }
+    if (mBackupPath.isEmpty())
+        return;
+    const QByteArray contents = text().toUtf8();
+    QSaveFile file(mBackupPath);
+    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit())
+        emit fileSaveError(this, mBackupPath, file.errorString());
 }
 
 void Editor::cleanAutoBackup()
 {
     mAutoBackupTimer.stop();
-    if (mBackupFile) {
-        mBackupFile->close();
-        mBackupFile->remove();
-        delete mBackupFile;
-        mBackupFile=nullptr;
-    }
+    if (!mBackupPath.isEmpty())
+        QFile::remove(mBackupPath);
+    mBackupPath.clear();
 }
 
 bool Editor::testInFunc(const CharPos& pos)
@@ -4695,7 +4811,7 @@ quint64 Editor::lastFocusOutTime() const
 
 bool Editor::canAutoSave() const
 {
-    return mCanAutoSave;
+    return mCanAutoSave && !isContestDraft();
 }
 
 void Editor::setCanAutoSave(bool newCanAutoSave)
@@ -4727,6 +4843,8 @@ void Editor::setInProject(bool newInProject, bool parse)
 {
     if (mInProject == newInProject)
         return;
+    if (newInProject)
+        releaseContestDraft();
     mInProject = newInProject;
     if (parse) {
         setCppParser();
