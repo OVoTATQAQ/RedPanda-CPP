@@ -114,9 +114,10 @@ void TestQSyneditDisplay::test_display_buffer_roundtrip_with_fold()
 
 void TestQSyneditDisplay::test_page_up_down()
 {
-    mEdit->loadContent(makeLines(50));
+    // Two full pages must fit even with small fonts on an offscreen display.
+    mEdit->loadContent(makeLines(3 * mEdit->linesInWindow() + 1));
     int linesInWindow = mEdit->linesInWindow();
-    QVERIFY(linesInWindow > 0 && linesInWindow < 50);
+    QVERIFY(linesInWindow > 0 && 2 * linesInWindow < mEdit->lineCount());
 
     mEdit->setCaretPos(CharPos{0, 0});
     mEdit->processCommand(EditCommand::PageDown);
